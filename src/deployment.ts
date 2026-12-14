@@ -57,18 +57,29 @@ export interface Deployment extends Machine {
 }
 export interface FeishuBot { cli: string; appId: string; brand: 'feishu' | 'lark'; botId: string; name: string }
 
-/** The suffixes a command name may carry on this platform; Windows resolves `gh` to `gh.exe` through `PATHEXT`. */
+/** The executable suffixes a command name may carry on this platform; Windows resolves through `PATHEXT`. */
 const suffixes = (): readonly string[] => process.platform === 'win32'
-  ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)]
+  ? (process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)
   : ['']
+/**
+ * The files a command name may resolve to: the name itself on POSIX, and on Windows the name with each `PATHEXT` suffix —
+ * a file with no extension is not executable there, such as a POSIX shim another installation left on `PATH`, so it is
+ * never returned. A path that already ends with one of those suffixes is taken as written.
+ */
+function executableForms(candidate: string): string[] {
+  if (process.platform !== 'win32') return [candidate]
+  const upper = candidate.slice(candidate.lastIndexOf('.')).toUpperCase()
+  if (upper.includes('\\') || upper.includes('/')) return suffixes().map(suffix => candidate + suffix)
+  return suffixes().includes(upper) ? [candidate] : suffixes().map(suffix => candidate + suffix)
+}
 /** Resolve a command name or absolute path to an executable file, ignoring the worker shim directory. */
 export function executable(name: string, path: string, exclude?: string): string {
   if (name.includes('/') && !isAbsolute(name)) throw new Error(`${name} must be a command name or an absolute path`)
   const candidates = isAbsolute(name) ? [name] : path.split(delimiter).filter(dir => isAbsolute(dir) && !(exclude && sameDirectory(dir, exclude))).map(dir => join(dir, name))
   for (const candidate of candidates) {
-    for (const suffix of suffixes()) {
-      try { if (statSync(candidate + suffix).isFile()) { accessSync(candidate + suffix, constants.X_OK); return candidate + suffix } }
-      catch { /* Not an executable file here; try the next suffix, then the next PATH directory. */ }
+    for (const form of executableForms(candidate)) {
+      try { if (statSync(form).isFile()) { accessSync(form, constants.X_OK); return form } }
+      catch { /* Not an executable file here; try the next form, then the next PATH directory. */ }
     }
   }
   throw new Error(`${name} is not an executable file${isAbsolute(name) ? '' : ' on PATH'}`)

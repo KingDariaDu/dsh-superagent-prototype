@@ -8,6 +8,7 @@ import { SENSITIVE_ENV_PATTERN, type SubprocessRuntime } from '@deepseek-ai/dsh-
 import { GIT_LOCATION, agentVariables, credentialHelper, runAsWorker, shimFile, verifyDirectory, withoutDirectory, workerBin, workerGitConfig, writeEnvironment }
   from '../src/infra/environment.ts'
 import { CliError } from '../src/infra/commands.ts'
+import { executable } from '../src/deployment.ts'
 import { testDeployment } from './fixtures/deployment.ts'
 import { gitEnv } from './fixtures/git.ts'
 
@@ -102,6 +103,17 @@ describe('worker shims', () => {
     expect(shims()).toEqual(['gh', 'lark-cli'])
     expect(readFileSync(workerGitConfig(dir), 'utf8')).toContain('Written by dsh-superagent')
   })
+})
+
+it.runIf(process.platform === 'win32')('resolves a command name through PATHEXT, never an extensionless file it cannot run', () => {
+  const bin = join(dir, 'bin'); mkdirSync(bin)
+  // A POSIX shim another installation left on PATH: Windows cannot run it, so the real program wins.
+  writeFileSync(join(bin, 'gh'), '#!/bin/sh\n')
+  writeFileSync(join(bin, 'gh.exe'), '')
+  // PATHEXT may spell the suffix in another case; Windows paths are case-insensitive.
+  expect(executable('gh', bin).toLowerCase()).toBe(join(bin, 'gh.exe').toLowerCase())
+  // An absolute path is taken as written.
+  expect(executable(join(bin, 'gh.exe'), bin)).toBe(join(bin, 'gh.exe'))
 })
 
 describe('agent git configuration', () => {

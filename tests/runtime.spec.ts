@@ -83,9 +83,11 @@ let jobs: ReturnType<typeof jobRegistry>
 const AMBIENT = { GIT_CONFIG_GLOBAL: process.env.GIT_CONFIG_GLOBAL }
 let answers: Record<string, string | Error>
 /** Stand-in CLIs on disk, since setup finds executables before it runs them: the agent's, the merge account's and the Feishu bot's. */
-const AGENT = () => join(directory, 'agent-gh')
-const OTHER = () => join(directory, 'other-gh')
-const BOT = () => join(directory, 'lark-bot')
+/** A stand-in CLI file name: Windows resolves a command through PATHEXT, so its files carry the suffix. */
+const cliFile = (name: string): string => join(directory, process.platform === 'win32' ? `${name}.cmd` : name)
+const AGENT = () => cliFile('agent-gh')
+const OTHER = () => cliFile('other-gh')
+const BOT = () => cliFile('lark-bot')
 const HELPERS = 'git config -z --show-origin --get-all credential.https://github.com.helper'
 const SCOPED = 'git config -z --show-scope --get-regexp ^(credential\\..*|http\\..*extraheader)$'
 const subprocess = { spawn: vi.fn((spec: { argv: readonly string[] }) => {

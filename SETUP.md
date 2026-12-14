@@ -77,3 +77,16 @@ Send one message, under 300 words: what will be installed, the accounts and CLIs
 - How to try it: from an account on the allowed list, comment `@<agent login> <request>` on an issue in the repository. A Ticket appears on the overview within about a minute.
 - Three rules for the operator, from the Responsibility section of `docs/000-philosophy.md`: start narrow, tune for less noise, own what the agent says.
 - Where to read more: the numbered documents in `docs/`, in order.
+## Windows
+
+A Windows DSH profile runs this checkout too; these are the differences that matter, checked on Windows with DSH 0.3.0:
+
+**The shell tool follows the profile.** The presets register both `dsh-tool-bash` and `dsh-tool-pwsh` and disable one by platform, so a Session gets `pwsh` where a POSIX profile gets `bash`. DSH refuses a tool restriction that names a tool the Session does not inherit, so the main Session's restriction keeps whichever shell the profile provides instead of naming `bash`.
+
+**No `env` program.** A check that needs extra environment variables — the worker PATH without the shims, the Feishu CLI's notifier opt-outs — passes them through the subprocess environment on Windows, and prefixes `env` on other platforms.
+
+**`gh` is found through `PATHEXT`.** A command name such as `gh` resolves to `gh.exe` on PATH, so the agent CLI can stay `gh` rather than a wrapper script.
+
+**The probe block is POSIX.** Read the profile patches with `Select-String -Path "$env:USERPROFILE\.dsh\profiles\*\cordis.patch.yml" -Pattern 'id: dsh-superagent'` and check a CLI with `Get-Command lark-cli`; `tmux` is not used on Windows.
+
+**The test suite has POSIX fixtures.** 37 of its 1197 tests need symlinks without developer mode, `sh`, `sleep`, `tmux` or a `#!/bin/sh` fake CLI, and fail on a Windows machine; the remaining tests pass.

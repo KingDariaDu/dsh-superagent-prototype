@@ -16,7 +16,10 @@ export async function apply(ctx: Context, config: DeploymentConfig): Promise<voi
   // after restart to keep open configuration forms editable without a page reload.
   // TODO: drop the read once DSH's settings service rereads an entry whose plugin becomes active again.
   const restart = (): void => {
-    ctx.fiber.restart().then(() => { ctx.get('settings')?.describe() }).catch((error: unknown) => { ctx.logger.error('dsh-superagent restart failed: %s', String(error)) })
+    ctx.logger.info('dsh-superagent restarting for a deployment account change')
+    ctx.fiber.restart()
+      .then(() => { ctx.logger.info('dsh-superagent restarted'); ctx.get('settings')?.describe() })
+      .catch((error: unknown) => { ctx.logger.error('dsh-superagent restart failed: %s', String(error)) })
   }
   const runtime = new Runtime(ctx, machine, restart)
   ctx.effect(() => async () => { await runtime.stop() })

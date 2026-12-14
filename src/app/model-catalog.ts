@@ -48,6 +48,20 @@ export interface ModelCatalog {
   readonly failures: readonly ModelCatalogFailure[]
 }
 
+/** The host service that holds the profile's default model, present when `dsh-agent-default-model` is loaded. */
+interface DefaultModelService {
+  currentSelection(): Readonly<ModelSelection> | undefined
+}
+/**
+ * The model a Session starts from: the profile's configured default, as 0.2.1 read it, without requiring the
+ * `dsh-agent-default-model` package as a dependency. A host that loads it answers; one that does not, falls back.
+ */
+function configuredDefault(ctx: Context): ModelSelection | undefined {
+  const service = ctx.get('agentDefaultModel') as DefaultModelService | undefined
+  if (typeof service?.currentSelection !== 'function') return undefined
+  try { return service.currentSelection() ?? undefined } catch { return undefined }
+}
+
 /**
  * Build the browser model catalog without requiring a Session.
  * @param ctx - Host context carrying the live LLM registry.
@@ -86,7 +100,7 @@ export async function buildModelCatalog(ctx: Context, defaultSelection?: ModelSe
     .filter(group => group.models.length > 0)
   const first = groups[0]?.models[0]
   return {
-    default: defaultSelection ?? (first === undefined ? { provider: '', model: '' } : { provider: groups[0]!.id, model: first.id }),
+    default: defaultSelection ?? configuredDefault(ctx) ?? (first === undefined ? { provider: '', model: '' } : { provider: groups[0]!.id, model: first.id }),
     routableProviders: groups.map(group => group.id),
     groups,
     failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),

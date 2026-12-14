@@ -57,22 +57,39 @@ export interface Deployment extends Machine {
 }
 export interface FeishuBot { cli: string; appId: string; brand: 'feishu' | 'lark'; botId: string; name: string }
 
+/** The suffixes a command name may carry on this platform; Windows resolves `gh` to `gh.exe` through `PATHEXT`. */
+const suffixes = (): readonly string[] => process.platform === 'win32'
+  ? ['', ...(process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD').split(';').filter(Boolean)]
+  : ['']
 /** Resolve a command name or absolute path to an executable file, ignoring the worker shim directory. */
 export function executable(name: string, path: string, exclude?: string): string {
   if (name.includes('/') && !isAbsolute(name)) throw new Error(`${name} must be a command name or an absolute path`)
   const candidates = isAbsolute(name) ? [name] : path.split(delimiter).filter(dir => isAbsolute(dir) && !(exclude && sameDirectory(dir, exclude))).map(dir => join(dir, name))
   for (const candidate of candidates) {
-    try { if (statSync(candidate).isFile()) { accessSync(candidate, constants.X_OK); return candidate } }
-    catch { /* Not an executable file here; try the next PATH directory. */ }
+    for (const suffix of suffixes()) {
+      try { if (statSync(candidate + suffix).isFile()) { accessSync(candidate + suffix, constants.X_OK); return candidate + suffix } }
+      catch { /* Not an executable file here; try the next suffix, then the next PATH directory. */ }
+    }
   }
   throw new Error(`${name} is not an executable file${isAbsolute(name) ? '' : ' on PATH'}`)
 }
 
-export type Probe = (argv: string[]) => Promise<string>
+export type Probe = (argv: string[], env?: Record<string, string>) => Promise<string>
+/**
+ * A command and the environment it needs. POSIX has `env` to set variables for one process; Windows has no such
+ * program, so the variables travel through the subprocess environment option instead.
+ */
+export function workerCommand(argv: readonly string[], env: Record<string, string> = {}): { argv: string[]; env?: Record<string, string> } {
+  const entries = Object.entries(env).map(([name, value]) => `${name}=${value}`)
+  return process.platform === 'win32' ? { argv: [...argv], env } : { argv: ['env', ...entries, ...argv] }
+}
 /** Run startup checks through DSH's worker subprocess service with worker shims removed from PATH so a `gh` wrapper script reaches the real binary. */
 export function workerProbe(subprocess: SubprocessRuntime, stateDir: string, cwd: string, signal: AbortSignal): Probe {
   const path = withoutDirectory(process.env.PATH ?? '', workerBin(stateDir))
-  return argv => runAsWorker(subprocess, ['env', `PATH=${path}`, ...argv], cwd, AbortSignal.any([signal, AbortSignal.timeout(60_000)]))
+  return (argv, env) => {
+    const command = workerCommand(argv, { ...env, PATH: path })
+    return runAsWorker(subprocess, command.argv, cwd, AbortSignal.any([signal, AbortSignal.timeout(60_000)]), command.env)
+  }
 }
 
 const GithubUser = z.object({ login: z.string().regex(/^[A-Za-z0-9-]+$/), id: z.number().int().positive() })
@@ -117,7 +134,10 @@ export async function resolveFeishuBot(machine: Machine, feishu: unknown, probe:
   const fail = (error: unknown): never => { throw error instanceof SetupError ? error : new SetupError('feishuCliFailed', { output: reason(error) }) }
   let cli = ''
   try { cli = executable(name, path, workerBin(machine.stateDir)) } catch (error) { fail(error) }
-  const run = (...args: string[]): Promise<string> => probe(['env', 'LARKSUITE_CLI_NO_UPDATE_NOTIFIER=1', 'LARKSUITE_CLI_NO_SKILLS_NOTIFIER=1', cli, ...args]).catch(fail)
+  const run = (...args: string[]): Promise<string> => {
+    const command = workerCommand([cli, ...args], { LARKSUITE_CLI_NO_UPDATE_NOTIFIER: '1', LARKSUITE_CLI_NO_SKILLS_NOTIFIER: '1' })
+    return probe(command.argv, command.env).catch(fail)
+  }
   const text = await run('auth', 'status')
   const status = parsed(AuthStatus, text.slice(text.indexOf('{')))
   if (!status) return fail(new SetupError('feishuNoApp'))

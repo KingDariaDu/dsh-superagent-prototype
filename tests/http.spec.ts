@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { z } from 'zod'
-import { registerHttp } from '../src/app/http.ts'
+import { managementAuth, registerHttp } from '../src/app/http.ts'
 import { PromptConflict } from '../src/app/prompts.ts'
 import { SettingsConflict } from '../src/app/settings.ts'
 import type { HttpHost } from '../src/app/http.ts'
@@ -8,11 +8,13 @@ import { SettingsSchema } from '../src/policy.ts'
 import { SetupError } from '../src/setup.ts'
 
 type Handler = (req: unknown, res: unknown) => Promise<void>
+/** The last route the management plugin registered, with its admission rule. */
+let registered: { handler: Handler; auth?: unknown } = { handler: async () => {} }
 type Headers = Record<string, string | undefined>
 /** Mount management HTTP routes on a fake web server and return a request helper that includes default panel headers. */
 function serve(runtime: Partial<Record<keyof HttpHost, unknown>>, host = '127.0.0.1') {
   let handler: Handler = async () => {}
-  const ctx = { webServer: { host, port: 3082, register: (route: { handler: Handler }) => { handler = route.handler; return () => {} } } }
+  const ctx = { webServer: { host, port: 3082, register: (route: { handler: Handler; auth?: unknown }) => { handler = route.handler; registered = route; return () => {} } } }
   registerHttp(ctx as never, { ready: Promise.resolve(), ...runtime } as unknown as HttpHost)
   return async (method: string, path: string, body?: unknown, headers: Headers = {}) => {
     let status = 0, text = ''
@@ -24,6 +26,19 @@ function serve(runtime: Partial<Record<keyof HttpHost, unknown>>, host = '127.0.
     return { status, body: JSON.parse(text) as Record<string, unknown> }
   }
 }
+
+it('admits the local HTTP API without a DSH login only for a caller that presents its own header', () => {
+  // DSH 0.3.0 requires a login on a named route unless its admission says otherwise; the route itself enforces the loopback
+  // host, that header and the origin, so the documented local HTTP API stays reachable for scripts and nothing else opens.
+  serve({})
+  const admit = (headers: unknown): unknown => (registered.auth as (request: { headers: unknown }) => unknown)({ headers })
+  expect(admit({ 'x-orchestrator-request': '1' })).toBe('anonymous')
+  expect(admit({})).toBe('required')
+  expect(admit({ 'x-orchestrator-request': '0' })).toBe('required')
+  // In-process checks may hand the rule a Headers instance instead of Node's record.
+  expect(admit(new Headers({ 'x-orchestrator-request': '1' }))).toBe('anonymous')
+  expect(managementAuth).toBeTypeOf('function')
+})
 
 it('answers each kind of failure with its own status', async () => {
   const saves: unknown[] = []

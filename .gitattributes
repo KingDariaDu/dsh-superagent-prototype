@@ -1,0 +1,1 @@
+# Store text with LF whatever platform checked it out, so an edit on Windows does not rewrite a whole file.\n* text=auto\n

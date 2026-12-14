@@ -85,8 +85,14 @@ A Windows DSH profile runs this checkout too; these are the differences that mat
 
 **No `env` program.** A check that needs extra environment variables — the worker PATH without the shims, the Feishu CLI's notifier opt-outs — passes them through the subprocess environment on Windows, and prefixes `env` on other platforms.
 
+**Worker shims are `.cmd` files.** Windows resolves a command name through `PATHEXT`, so the shims in `<stateDir>/worker-bin` are `gh.cmd`, `lark-cli.cmd` and a `.cmd` file per blocked command. The agent CLI can stay a command name such as `gh`.
+
 **`gh` is found through `PATHEXT`.** A command name such as `gh` resolves to `gh.exe` on PATH, so the agent CLI can stay `gh` rather than a wrapper script.
+
+**The prepare command runs with Windows PowerShell.** Write the Execution prepare command for Windows PowerShell (`$env:DSH_SUPERAGENT_DIR`, not `$DSH_SUPERAGENT_DIR`); docs/006-deployment.md has both forms.
+
+**The service script is POSIX-only.** `scripts/dsh-superagent start`, `status` and `restart` drive a tmux session and stub `ps`; on Windows start the profile in a terminal with `dsh superagent --no-open --host 127.0.0.1 --port 3082` and keep it running. The Management API needs no DeepSeek Harness login for a request carrying `x-orchestrator-request: 1` on the loopback host, so scripts reach it directly.
 
 **The probe block is POSIX.** Read the profile patches with `Select-String -Path "$env:USERPROFILE\.dsh\profiles\*\cordis.patch.yml" -Pattern 'id: dsh-superagent'` and check a CLI with `Get-Command lark-cli`; `tmux` is not used on Windows.
 
-**The test suite has POSIX fixtures.** 37 of its 1197 tests need symlinks without developer mode, `sh`, `sleep`, `tmux` or a `#!/bin/sh` fake CLI, and fail on a Windows machine; the remaining tests pass.
+**The test suite has POSIX-only suites.** The service script tests drive tmux and a stubbed `ps`, and the Feishu event consumer tests run a stand-in bot CLI that is a POSIX shell script; both suites skip themselves on Windows. Everything else passes on a Windows machine.

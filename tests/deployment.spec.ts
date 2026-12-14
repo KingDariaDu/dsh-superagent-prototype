@@ -39,7 +39,8 @@ afterEach(() => { rmSync(dir, { recursive: true, force: true }) })
 // Setup spawns CLI subprocesses that can take several seconds when tests run in parallel.
 vi.setConfig({ testTimeout: 30_000 })
 
-describe('configuration schema', () => {
+// These tests write POSIX stand-in CLIs (shell scripts) and POSIX PATH layouts; Windows command resolution is covered in tests/environment.spec.ts.
+describe.skipIf(process.platform === 'win32')('configuration schema', () => {
   it('requires only the state directory and reads the editable fields through references', () => {
     expect(() => Config({})).toThrow('stateDir')
     const read = machineOf(Config({ stateDir: join(dir, 'state') }))
@@ -56,7 +57,7 @@ describe('configuration schema', () => {
   })
 })
 
-describe('setup', () => {
+describe.skipIf(process.platform === 'win32')('setup', () => {
   it('reads the repository from the GitHub Source and the accounts from their CLIs, skipping the worker shims', async () => {
     const deployment = await resolveDeployment(machine(), { repository: 'acme/widgets', cli: 'gh' }, probe, path)
     expect(deployment).toMatchObject({ repository: 'acme/widgets', github: { cli: join(dir, 'bin', 'gh'), login: 'Agent-Bot', noreply: '7+Agent-Bot@users.noreply.github.com' } })

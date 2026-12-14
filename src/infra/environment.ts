@@ -57,11 +57,14 @@ export function agentVariables(stateDir: string): Record<string, string | undefi
   }
 }
 
-/** True when a regular file starts with the dsh-superagent marker in its first two lines; a symbolic link, directory, or other non-regular file never counts as written by dsh-superagent. */
+/**
+ * True when a regular file starts with the dsh-superagent marker among its first lines — a POSIX shell script's second line,
+ * or a Windows batch file's `rem` line — and false for a symbolic link, a directory, or any other non-regular file.
+ */
 async function written(file: string): Promise<boolean> {
   if (!(await lstat(file)).isFile()) return false
-  const head = (await readFile(file, 'utf8')).split('\n', 2)
-  return [MARKER, ...LEGACY_MARKERS].some(marker => head.includes(marker))
+  const head = (await readFile(file, 'utf8')).split('\n', 2).map(line => line.trim())
+  return [MARKER, ...LEGACY_MARKERS].some(marker => head.some(line => line === marker || line === `rem ${marker}`))
 }
 async function own(file: string, text: string, mode = 0o644): Promise<void> {
   let foreign = false
@@ -72,9 +75,33 @@ async function own(file: string, text: string, mode = 0o644): Promise<void> {
   await rename(temporary, file)
 }
 
+/** The file name a worker shim takes: Windows resolves a command through PATHEXT, so its shims need the `.cmd` suffix. */
+export const shimFile = (name: string): string => process.platform === 'win32' ? `${name}.cmd` : name
+/**
+ * Batch text for a Windows worker shim: remove the shim directory from PATH, so a wrapper script that calls `gh` by name
+ * reaches the real binary instead of the shim again, then run `program` with every argument — or print `message` and fail
+ * when the shim stands for a command this installation does not provide.
+ */
+export function batchShim(directory: string, program: string | undefined, message: string): string {
+  const lines = [
+    '@echo off',
+    `rem ${MARKER}`,
+    'setlocal EnableExtensions EnableDelayedExpansion',
+    `set "SELF=${directory}"`,
+    'if "%SELF:~-1%"=="\\" set "SELF=%SELF:~0,-1%"',
+    'set "REST="',
+    'for %%A in ("%PATH:;=";"%") do if /I not "%%~A"=="!SELF!" set "REST=!REST!;%%~A"',
+    'if defined REST set "REST=!REST:~1!"',
+    'set "PATH=!REST!"',
+    ...(program ? [`"${program}" %*`, 'exit /b %ERRORLEVEL%'] : [`echo ${message} 1>&2`, 'exit /b 1']),
+  ]
+  return lines.join('\r\n') + '\r\n'
+}
+
 /**
  * Atomically writes worker CLI shims and the isolated git configuration file into the state directory, refusing to overwrite foreign files.
  * Each shim strips the shim directory from PATH before exec so wrapper scripts resolving `gh` or `lark-cli` by name reach the real binary.
+ * A shim is a POSIX shell script, or a Windows `.cmd` batch file where the shell does not run an extensionless file.
  */
 export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' | 'repository' | 'github' | 'feishu'>, blockedCommands: readonly string[]): Promise<void> {
   const { stateDir, repository, github, feishu } = deployment
@@ -84,11 +111,13 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   for (const name of before) { const file = join(dir, name); if (!await written(file)) throw new SetupError('foreignFile', { file }) }
   // Workers may be running concurrently: write each shim to a temp file and atomically rename it so no command ever resolves past the shim directory.
   const kept = new Set<string>()
-  const shim = async (name: string, body: string): Promise<void> => {
-    const temporary = join(dir, `.${name}.${process.pid}.tmp`)
-    await writeFile(temporary, `#!/bin/sh\n${MARKER}\n${body}\n`, { mode: 0o755 })
-    await rename(temporary, join(dir, name))
-    kept.add(name)
+  const shim = async (name: string, program: string | undefined, message: string): Promise<void> => {
+    const file = shimFile(name)
+    const body = process.platform === 'win32' ? batchShim(dir, program, message) : `#!/bin/sh\n${MARKER}\n${program ? run(program) : fail(message)}\n`
+    const temporary = join(dir, `.${file}.${process.pid}.tmp`)
+    await writeFile(temporary, body, { mode: 0o755 })
+    await rename(temporary, join(dir, file))
+    kept.add(file)
   }
   const withoutShims = [
     `self=${shellQuote(dir)}`, 'rest=', 'IFS=:', 'set -f',
@@ -97,10 +126,10 @@ export async function writeEnvironment(deployment: Pick<Deployment, 'stateDir' |
   ].join('\n')
   const run = (program: string): string => `${withoutShims}\nexec ${shellQuote(program)} "$@"`
   const fail = (message: string): string => `echo ${shellQuote(message)} >&2\nexit 1`
-  await shim('gh', run(github.cli))
-  await shim('lark-cli', feishu ? run(feishu.cli) : fail('lark-cli is unavailable: this installation has no Feishu bot.'))
+  await shim('gh', github.cli, '')
+  await shim('lark-cli', feishu?.cli, 'lark-cli is unavailable: this installation has no Feishu bot.')
   for (const name of new Set(blockedCommands.filter(name => !WORKER_COMMANDS.includes(name)))) {
-    await shim(name, fail(`${name} is blocked in this installation; use gh, which acts as ${github.login}.`))
+    await shim(name, undefined, `${name} is blocked in this installation; use gh, which acts as ${github.login}.`)
   }
   for (const name of before) if (!kept.has(name)) await unlink(join(dir, name))
   await own(workerGitConfig(stateDir), [
